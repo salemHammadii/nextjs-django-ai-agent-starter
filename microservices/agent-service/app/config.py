@@ -1,0 +1,47 @@
+"""agent-service settings: environment only, no secret in the code."""
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Branding: keep in sync with Django's PRODUCT_NAME.
+    product_name: str
+    assistant_name: str
+    system_prompt: str
+    # LiteLLM model string. Switching provider = switching this value:
+    #   ollama_chat/llama3.1 | gemini/gemini-3.5-flash | openrouter/<model>:free
+    llm_model: str
+    llm_api_key: str | None
+    llm_api_base: str | None
+    llm_timeout_seconds: float
+    max_tokens: int | None
+    port: int
+
+
+@lru_cache
+def get_settings() -> Settings:
+    product = os.getenv("PRODUCT_NAME", "Next.js Django AI Agent Starter")
+    assistant = os.getenv("ASSISTANT_NAME", "Starter Assistant")
+    return Settings(
+        product_name=product,
+        assistant_name=assistant,
+        system_prompt=os.getenv(
+            "AGENT_SYSTEM_PROMPT",
+            f"You are {assistant}, the AI assistant of {product}. "
+            "Answer clearly and concisely, in the language of the user.",
+        ),
+        llm_model=os.getenv("LLM_MODEL") or "ollama_chat/llama3.1",
+        llm_api_key=os.getenv("LLM_API_KEY") or None,
+        llm_api_base=os.getenv("LLM_API_BASE") or None,
+        # Must stay below Django's relay timeout (180 s), or Django cuts the SSE
+        # stream before the LLM error can come back.
+        llm_timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "90")),
+        max_tokens=int(v) if (v := os.getenv("AGENT_MAX_TOKENS", "1000")) else None,
+        port=int(os.getenv("PORT", "8508")),
+    )

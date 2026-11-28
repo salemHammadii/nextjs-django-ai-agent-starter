@@ -1,0 +1,50 @@
+[project]
+name = "backend"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "django>=5.2",
+    "django-cors-headers>=4.9.0",
+    "djangorestframework>=3.16.0",
+    "djangorestframework-simplejwt>=5.3",
+    "drf-spectacular>=0.28.0",
+    "psycopg[binary]>=3.2",
+    "python-decouple>=3.8",
+    "redis>=5.0",
+    "django-redis>=5.4.0",
+    "celery[redis]>=5.5",
+    "httpx>=0.28.1",
+    "uvicorn>=0.34",
+    # Documents: PDF text layer, and the optional Typesense search index.
+    "pypdf>=5.0",
+    "typesense>=1.0",
+    # Optional directory login: only imported when LDAP_AUTH_ENABLED=True.
+    "django-python3-ldap>=0.16.1",
+]
+
+[project.optional-dependencies]
+# Exchange (EWS) transport for the mail channel: `uv sync --extra ews`.
+ews = ["exchangelib>=5.6.0"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-django>=4.9",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.dev"
+python_files = ["test_*.py"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"config/settings/*.py" = ["F403", "F405"]
+"**/__init__.py" = ["F401"]

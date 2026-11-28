@@ -1,0 +1,41 @@
+/* Theme of the assistant module, imported by `AssistantProvider`: the host app
+   needs no @import in its global stylesheet.
+
+   Everything is scoped to `.assistant-scope` (root set by `AssistantChat`), so
+   nothing leaks to the rest of the app. To customise, redefine the `--chat-*`
+   tokens on `.assistant-scope` in the host stylesheet. Defaults sit under
+   `:where()` (zero specificity): the host override always wins. By default the
+   accent follows the host's `--primary`. */
+:where(.assistant-scope) {
+  --chat-accent: var(--primary);
+  --chat-accent-soft: color-mix(in oklab, var(--primary) 12%, transparent);
+  --chat-ok: oklch(0.508 0.118 165.612);
+  --chat-danger: oklch(0.505 0.213 27.518);
+  --chat-pending: oklch(0.555 0.163 48.998);
+}
+:where(.dark .assistant-scope) {
+  --chat-accent-soft: color-mix(in oklab, var(--primary) 16%, transparent);
+  --chat-ok: oklch(0.765 0.177 163.223);
+  --chat-danger: oklch(0.704 0.191 22.216);
+  --chat-pending: oklch(0.828 0.189 84.429);
+}
+
+/* CopilotKit redefines ITS tokens on `[data-copilotkit]` (closer to the buttons
+   than our container): override at that level. The only coupling with the SDK's
+   internal classes (`cpk:`): review it on every @copilotkit/react-core upgrade. */
+.assistant-scope [data-copilotkit] {
+  --primary: var(--chat-accent);
+  --primary-foreground: #fff;
+}
+.assistant-scope .cpk\:bg-black,
+.assistant-scope .cpk\:bg-foreground {
+  background-color: var(--chat-accent);
+}
+.dark .assistant-scope [data-copilotkit] {
+  --primary-foreground: oklch(0.205 0 0);
+}
+.dark .assistant-scope .cpk\:bg-black,
+.dark .assistant-scope .cpk\:dark\:bg-white:is(.dark *),
+.dark .assistant-scope .cpk\:bg-foreground {
+  background-color: var(--chat-accent);
+}

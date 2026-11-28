@@ -1,0 +1,4 @@
+# pnpm 11+: which dependencies may run install scripts (sharp: optional image optimisation; scarf: telemetry, blocked).
+allowBuilds:
+  sharp: true
+  "@scarf/scarf": false

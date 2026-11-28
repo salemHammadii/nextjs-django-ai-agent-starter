@@ -1,0 +1,12 @@
+# Never send these to the Docker build: they are huge, machine-specific, or secret.
+node_modules
+.next
+out
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.git
+Dockerfile
+.dockerignore
+coverage
