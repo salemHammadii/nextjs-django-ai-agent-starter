@@ -27,10 +27,11 @@ script of the page.
 
 ## What is deliberately missing (your exercises)
 
-- conversation list and generated title → exercise 4;
+- conversation list and generated title → exercise 6;
 - human-validation cards (`useInterrupt`) → exercise 3;
-- rendering of a tool (`useRenderTool`) → exercises 1 and 2;
-- attachments → exercise 5.
+- rendering of a tool (`useRenderTool`) → exercise 4 (after the tools of exercises 1 and 2);
+- attachments → exercise 5;
+- RAG over the documents → exercise 7.
 
 ## Boundary rule
 

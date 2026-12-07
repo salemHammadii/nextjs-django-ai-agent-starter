@@ -14,7 +14,8 @@ name: nextjs-django-ai-agent-starter
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector image = Postgres 16 + the `vector` extension (embeddings) that the documents schema needs.
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-starter}
       POSTGRES_USER: ${POSTGRES_USER:-starter}

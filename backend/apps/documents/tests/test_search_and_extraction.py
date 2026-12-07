@@ -116,7 +116,7 @@ class TestTypesense:
         result = search.search(admin, "hit", client=fake)
         assert result.mode == "typesense"
         assert [h.document.pk for h in result.hits] == [mine.pk]
-        assert fake.searches[0]["filter_by"] == f"owner_id:={admin.pk}"
+        assert fake.searches[0]["filter_by"] == f"owner_id:={admin.pk} || shared:=true"
 
     def test_typesense_failure_falls_back_to_the_database(self, admin, settings):
         settings.TYPESENSE_ENABLED = True

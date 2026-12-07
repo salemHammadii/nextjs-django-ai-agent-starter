@@ -6,22 +6,31 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable, type DataTableColumn, type DataTableRow } from "@/components/data-table";
+import { AttachmentList } from "@/components/attachment-list";
 import { FormDialog } from "@/components/form-dialog";
+import { TaskForm } from "@/components/tasks/task-form";
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiJson } from "@/lib/api-fetch";
+import { loadMe } from "@/lib/use-role";
+import type { DocumentSummary } from "@/lib/document-upload";
 import { cn } from "@/lib/utils";
 
 type Status = "TODO" | "DOING" | "DONE";
-type Project = { id: string; name: string; description: string; task_count: number; open_count: number };
-type Task = { id: string; project: string; project_name: string; title: string; description: string; status: Status; due_date: string | null };
+type Project = { id: string; name: string; description: string; owner: string; task_count: number; open_count: number };
+type Task = { id: string; project: string; project_name: string; title: string; description: string; status: Status; due_date: string | null; attachments: DocumentSummary[] };
 type Page<T> = { count: number; results: T[] };
 
 const STATUS_LABEL: Record<Status, string> = { TODO: "To do", DOING: "In progress", DONE: "Done" };
 const asRows = <T,>(items: T[]) => items as unknown as DataTableRow[];
 
-/** Tasks: private projects and their tasks. Ownership is enforced by Django, never by this page. */
+/**
+ * Tasks: private projects and their tasks. Ownership is enforced by Django, never by this page.
+ *
+ * An admin also SEES other people's projects (read-only on the server): the page only offers
+ * the edit controls on the user's own projects, so nobody clicks a button Django will refuse.
+ */
 export default function TasksPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -33,7 +42,17 @@ export default function TasksPage() {
   const [dialog, setDialog] = useState<"task" | "project" | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [toDetach, setToDetach] = useState<{ task: Task; document: DocumentSummary } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [me, setMe] = useState<string | null>(null);
+
+  useEffect(() => {
+    void loadMe().then((user) => setMe(user?.username ?? null));
+  }, []);
+
+  const ownProjects = projects.filter((project) => project.owner === me);
+  const ownProjectIds = new Set(ownProjects.map((project) => project.id));
+  const canEdit = (task: Task) => ownProjectIds.has(task.project);
 
   const load = useCallback(async () => {
     const params = new URLSearchParams({ page_size: "100" });
@@ -62,18 +81,6 @@ export default function TasksPage() {
     await load();
   }
 
-  async function createTask(values: Record<string, string>): Promise<string | null> {
-    const result = await apiJson("/api/tasks/items", {
-      method: "POST",
-      json: { project: values.project, title: values.title, description: values.description ?? "", due_date: values.due_date || null },
-      fallback: "Could not create the task.",
-    });
-    if (!result.ok) return result.message;
-    toast.success("Task created");
-    await load();
-    return null;
-  }
-
   async function createProject(values: Record<string, string>): Promise<string | null> {
     const result = await apiJson("/api/tasks/projects", {
       method: "POST",
@@ -84,6 +91,17 @@ export default function TasksPage() {
     toast.success("Project created");
     await load();
     return null;
+  }
+
+  async function confirmDetach() {
+    if (!toDetach) return;
+    setDeleting(true);
+    const result = await apiJson(`/api/tasks/items/${toDetach.task.id}/attachments/${toDetach.document.id}`, { method: "DELETE", fallback: "Could not detach the file." });
+    setDeleting(false);
+    if (result.ok) toast.success("File detached");
+    else if (!result.silent) toast.error(result.message);
+    setToDetach(null);
+    await load();
   }
 
   async function confirmDelete() {
@@ -113,6 +131,13 @@ export default function TasksPage() {
           <div>
             <span className={cn("font-medium", task.status === "DONE" && "text-muted-foreground line-through")}>{task.title}</span>
             {task.description && <p className="line-clamp-1 text-xs text-muted-foreground">{task.description}</p>}
+            <div className="mt-1">
+              <AttachmentList
+                compact
+                documents={task.attachments ?? []}
+                onDetach={canEdit(task) ? (document) => setToDetach({ task, document }) : undefined}
+              />
+            </div>
           </div>
         );
       },
@@ -123,6 +148,7 @@ export default function TasksPage() {
       label: "Status",
       render: (row) => {
         const task = row as unknown as Task;
+        if (!canEdit(task)) return <span className="text-sm">{STATUS_LABEL[task.status]}</span>;
         return (
           <SelectField aria-label={`Status of ${task.title}`} value={task.status} onChange={(event) => void changeStatus(task, event.target.value as Status)}>
             {(Object.keys(STATUS_LABEL) as Status[]).map((value) => (
@@ -138,13 +164,17 @@ export default function TasksPage() {
     {
       key: "actions",
       label: "",
-      render: (row) => (
-        <div className="flex justify-end">
-          <Button variant="ghost" size="icon" aria-label={`Delete ${(row as unknown as Task).title}`} onClick={() => setTaskToDelete(row as unknown as Task)}>
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
-      ),
+      render: (row) => {
+        const task = row as unknown as Task;
+        if (!canEdit(task)) return null;
+        return (
+          <div className="flex justify-end">
+            <Button variant="ghost" size="icon" aria-label={`Delete ${task.title}`} onClick={() => setTaskToDelete(task)}>
+              <Trash2 className="size-4" />
+            </Button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -155,13 +185,13 @@ export default function TasksPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">Tasks</h1>
-          <p className="text-sm text-muted-foreground">Your private projects. Other users never see them, and neither would an agent acting for them.</p>
+          <p className="text-sm text-muted-foreground">Your projects. Other readers never see them (nor would an agent acting for them); library admins can read them, without changing them.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setDialog("project")}>
             <Plus className="size-4" /> Project
           </Button>
-          <Button onClick={() => setDialog("task")} disabled={projects.length === 0}>
+          <Button onClick={() => setDialog("task")} disabled={ownProjects.length === 0}>
             <Plus className="size-4" /> Task
           </Button>
         </div>
@@ -185,7 +215,7 @@ export default function TasksPage() {
           ))}
         </SelectField>
         <Input type="search" className="max-w-xs" placeholder="Search tasks…" aria-label="Search tasks" value={query} onChange={(event) => setQuery(event.target.value)} />
-        {selectedProject && (
+        {selectedProject && ownProjectIds.has(selectedProject.id) && (
           <Button variant="ghost" size="sm" onClick={() => setProjectToDelete(selectedProject)}>
             <Trash2 className="size-4" /> Delete “{selectedProject.name}”
           </Button>
@@ -212,20 +242,17 @@ export default function TasksPage() {
         submitLabel="Create project"
         onSubmit={createProject}
       />
-      <FormDialog
-        open={dialog === "task"}
-        onOpenChange={(open) => !open && setDialog(null)}
-        title="New task"
-        fields={[
-          { name: "project", label: "Project", type: "select", required: true, options: projects.map((p) => ({ value: p.id, label: p.name })) },
-          { name: "title", label: "Title", required: true },
-          { name: "description", label: "Description", type: "textarea" },
-          { name: "due_date", label: "Due date", type: "date" },
-        ]}
-        submitLabel="Create task"
-        onSubmit={createTask}
-      />
+      {dialog === "task" && <TaskForm projects={ownProjects} onClose={() => setDialog(null)} onSaved={() => void load()} />}
 
+      <ConfirmDialog
+        open={toDetach !== null}
+        onOpenChange={(open) => !open && setToDetach(null)}
+        title="Detach this file?"
+        description={`“${toDetach?.document.filename ?? ""}” will be removed from this task.`}
+        confirmLabel="Detach"
+        onConfirm={() => void confirmDetach()}
+        pending={deleting}
+      />
       <ConfirmDialog
         open={taskToDelete !== null || projectToDelete !== null}
         onOpenChange={(open) => {

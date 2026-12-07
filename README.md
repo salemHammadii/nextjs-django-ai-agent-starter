@@ -2,10 +2,31 @@
 
 An **open source** foundation to build an **AI agent** plugged into a **Django** business application.
 
-Made for learning: the **question-and-answer chat works out of the box**, with real authentication, document search,
-two small example business apps (Library, Tasks) and an e-mail channel. What makes a real agent, **tools that act on
-your application** and **human validation before an action**, is deliberately left as **guided exercises**
-([`docs/exercises/`](docs/exercises/README.md)).
+Made for learning: the **question-and-answer chat works out of the box**, on an enterprise-grade base that you do not
+have to build. What makes a real agent, **tools that act on your application**, **human validation before an
+action**, **rich tool results in the chat**, **memory** and **RAG over documents**, is deliberately left as **guided
+exercises** ([`docs/exercises/`](docs/exercises/README.md)).
+
+## What you get
+
+- **Authentication and roles**: JWT in `httpOnly` cookies, optional LDAP and e-mail OTP. Two roles, `admin` and
+  `reader`, decided in one place.
+- **Two example business apps** with their rules in `services.py`: a Library (books, loans) and Tasks (projects,
+  tasks, attachments).
+- **Documents**: upload with a provisional life cycle, text extraction (Celery), chunks with citations, full-text
+  search (Postgres or Typesense), preview, per-user access control. pgvector columns and an HNSW index are ready for RAG.
+- **A streaming chat**: an async Django gateway to a LangGraph agent, readable run errors with "Try again".
+- **An e-mail channel**: the agent answers incoming mails.
+- **Reusable UI**: `DataTable`, `FormDialog`, `ConfirmDialog`, `DocumentField`, `DocumentPreviewDialog`, `BookCard`.
+- **The engineering around it**, written down: [`docs/system-design.md`](docs/system-design.md).
+
+Roles and demo users:
+
+| User | Password | Role |
+|---|---|---|
+| `admin`, `librarian` | `Student12345` | `admin`: manages the catalogue, reads every loan and task |
+| `bob` | `Student12345` | `reader`: browses, borrows, manages their own tasks |
+| `root` | `Root12345` | Django superuser, `/admin/` only |
 
 ```
 Browser ──▶ Next.js (BFF)  ──▶  Django (API, permissions, chat gateway)  ──▶  agent-service (LangGraph + LLM)
@@ -16,7 +37,12 @@ Browser ──▶ Next.js (BFF)  ──▶  Django (API, permissions, chat gatew
 - **agent-service** reasons and returns an event stream; it **never** writes to the database.
 - **Next.js** talks **only to Django**, never to the agent or the database.
 
-Step-by-step setup, every key explained: [`docs/getting-started.md`](docs/getting-started.md) · details: [`docs/architecture.md`](docs/architecture.md) · security: [`docs/security.md`](docs/security.md).
+Step-by-step setup, every key explained: [`docs/getting-started.md`](docs/getting-started.md) · architecture:
+[`docs/architecture.md`](docs/architecture.md) · engineering practices: [`docs/system-design.md`](docs/system-design.md)
+· security: [`docs/security.md`](docs/security.md) · exercises: [`docs/exercises/`](docs/exercises/README.md).
+
+The database is **PostgreSQL with pgvector** (image `pgvector/pgvector:pg16`), in development and in tests. Coming from
+an earlier version of this repo with the old `postgres:16-alpine` volume? Run `make reset` once, then `make up`.
 
 ## Quick start (Docker)
 
@@ -56,7 +82,7 @@ On Windows, install `make` once (`winget install ezwinports.make` or `choco inst
 
 | What | Where |
 |---|---|
-| The app | <http://localhost:3000>, sign in with `admin` / `Student12345` (or `bob`, `librarian`) |
+| The app | <http://localhost:3000>, sign in with `admin` / `Student12345` (or `bob` as a reader, `librarian`) |
 | Django API + schema | <http://localhost:8500/api/schema/swagger-ui/> |
 | Django admin | <http://localhost:8500/admin/> (create an account: `docker compose exec backend uv run python manage.py createsuperuser`) |
 | Test mailbox (OTP codes, agent answers) | <http://localhost:8025> |
@@ -71,7 +97,8 @@ Infrastructure stays in Docker, code runs on your machine (hot reload):
 docker compose up -d postgres redis typesense mailpit
 ```
 
-In `.env`, uncomment `DATABASE_URL` and `REDIS_URL` (the `localhost` versions). Then, in three terminals:
+In `.env`, uncomment `REDIS_URL` (the `localhost` version). The backend builds its database URL from `POSTGRES_*` by
+itself (or set a full `DATABASE_URL`). Then, in three terminals:
 
 ```bash
 # 1. Django backend (ASGI is required: the chat relay streams)
@@ -108,15 +135,15 @@ Without it, uploading a document processes the file inside the request: everythi
 
 | Folder | Role |
 |---|---|
-| `backend/apps/users` | JWT sign-in, **LDAP** (`LDAP_AUTH_ENABLED`), **e-mail OTP** (`OTP_ENABLED`), revocable sessions |
-| `backend/apps/chat` | The chat gateway: authenticates, stamps the identity, relays the agent's stream **live** |
-| `backend/apps/documents` | Upload, PDF/DOCX/text extraction (Celery), **Typesense** search (database fallback), preview |
-| `backend/apps/library`, `apps/tasks` | Two example business apps: rules in `services.py`, DRF API |
+| `backend/apps/users` | JWT sign-in, **LDAP** (`LDAP_AUTH_ENABLED`), **e-mail OTP** (`OTP_ENABLED`), revocable sessions, the two **roles** (`roles.py`, `permissions.py`) |
+| `backend/apps/chat` | The chat gateway: authenticates, stamps the identity, relays the agent's stream **live**, readable run errors |
+| `backend/apps/documents` | Upload (**provisional** until attached), text extraction and **chunks** (Celery), full-text search (Postgres or **Typesense**), **ACL** (`acl.py`), vector columns and HNSW index for RAG |
+| `backend/apps/library`, `apps/tasks` | Two example business apps: rules in `services.py` (user passed explicitly), DRF API, documents attached |
 | `backend/apps/mailbox` | The **e-mail channel**: the agent answers incoming mails (IMAP, or Exchange EWS as an option) |
-| `backend/apps/mcp` | The **commented skeleton** of exercises 1-2 (not mounted) |
-| `microservices/agent-service/` | The agent: LangGraph `create_agent` + LiteLLM, no tool at the start |
+| `backend/apps/mcp` | The **commented skeleton** of exercises 01-02 (not mounted) |
+| `microservices/agent-service/` | The agent: LangGraph `create_agent` + LiteLLM, no tool at the start, AG-UI interrupts enabled |
 | `frontend/features/assistant` | The **reusable** chat module ([its README](frontend/features/assistant/README.md)) |
-| `frontend/components` | The frame (sidebar, top bar with the **global search** ⌘K) and reusable components: `DataTable`, `DocumentPreviewDialog`, `ConfirmDialog`, `FormDialog`... |
+| `frontend/components`, `frontend/lib` | The frame (sidebar, top bar with the **global search** ⌘K) and reusable pieces: `DataTable`, `FormDialog`, `ConfirmDialog`, `DocumentPreviewDialog`, `DocumentField` and `uploadDocument` (provisional upload), `BookCard`, `useRole` |
 
 ## The switches (environment variables)
 
@@ -159,24 +186,29 @@ uv run python manage.py watch_mailbox --once
 ## Tests
 
 ```bash
-cd backend && uv run pytest -q && cd ..                 # ~150 tests (SQLite by default; set DATABASE_URL for PostgreSQL)
-cd microservices/agent-service && uv run pytest -q && cd ../..  # the agent, with a fake model (no API key)
-cd frontend && pnpm typecheck && pnpm lint && pnpm test && cd ..
+make infra                          # the backend tests need PostgreSQL with pgvector (no SQLite)
+export POSTGRES_PASSWORD=...        # the value from your .env, or export a full DATABASE_URL
+make test-backend                   # ruff + pytest, on a throw-away test_<db> database
+make test-agent                     # the agent, with a fake model (no API key)
+make test-front                     # types, lint, vitest
 ```
 
-Some tests are skipped until their service is there: a real Typesense (`TYPESENSE_TEST_URL` and `TYPESENSE_TEST_KEY`),
-the borrowing race (PostgreSQL), PDF extraction (`pypdf`).
+`make test` runs the three. Some tests are skipped until their service is there: a real Typesense
+(`TYPESENSE_TEST_URL` and `TYPESENSE_TEST_KEY`), PDF extraction (`pypdf`).
 
 ## The exercises
 
-This is the pedagogical core. In order:
+This is the pedagogical core. Read [`docs/system-design.md`](docs/system-design.md) first, then in order
+(details and prerequisites: [`docs/exercises/README.md`](docs/exercises/README.md)):
 
-1. [A first read-only MCP tool](docs/exercises/01-first-mcp-tool.md): the agent lists the books
-2. [A write tool, with the user's permissions](docs/exercises/02-write-tool.md): the agent borrows a book
+1. [A first read-only MCP tool](docs/exercises/01-first-mcp-tool.md): the agent searches the books
+2. [Write tools with the user's permissions](docs/exercises/02-write-tool.md): `borrow_book` for anyone, `create_book` for admins only
 3. [Human in the loop](docs/exercises/03-hitl.md): a "Confirm?" card before acting
-4. [Memory and conversations](docs/exercises/04-memory-and-conversations.md): history, automatic title
-5. [Attachments in the chat](docs/exercises/05-attachments.md): the agent reads an uploaded document
-6. [Plug in **your own** business application](docs/exercises/06-your-own-app.md)
+4. [Render tool results in the chat](docs/exercises/04-render-tool-results.md): cards in the chat, reuse or dedicated components
+5. [Attachments in the chat](docs/exercises/05-attachments-in-the-chat.md): the agent reads an uploaded document
+6. [Memory and conversations](docs/exercises/06-memory-and-conversations.md): history, automatic title
+7. [RAG over documents](docs/exercises/07-rag-over-documents.md): embeddings, hybrid search, citations
+8. [Plug in **your own** business application](docs/exercises/08-your-own-app.md)
 
 ## License
 

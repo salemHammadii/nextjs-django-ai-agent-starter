@@ -1,7 +1,7 @@
 """Local entrypoint: forces SelectorEventLoop on Windows.
 
 The default Windows ProactorEventLoop is incompatible with psycopg's async
-mode (used by the Postgres checkpointer of exercise 4). On Linux/Docker the
+mode (used by the Postgres checkpointer of exercise 6). On Linux/Docker the
 reference command stays `uv run uvicorn app.main:app`.
 
     python run.py [--host 0.0.0.0] [--port 8508] [--reload]

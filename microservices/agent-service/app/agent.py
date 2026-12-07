@@ -2,7 +2,7 @@
 
 Question/answer only. Memory is in RAM (`InMemorySaver`) and keyed by the
 thread id Django sends: restart the service and conversations are forgotten.
-Exercise 4 swaps it for a Postgres checkpointer.
+Exercise 6 (memory and conversations) swaps it for a Postgres checkpointer.
 """
 from copilotkit import CopilotKitMiddleware
 from langchain.agents import create_agent

@@ -1,6 +1,5 @@
 """Task rules and API: ownership is the whole security model here."""
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from rest_framework.test import APIClient
 
@@ -9,16 +8,6 @@ from apps.tasks.models import Project, Task
 
 pytestmark = pytest.mark.django_db
 PROJECTS, TASKS = "/api/v1/tasks/projects", "/api/v1/tasks/items"
-
-
-@pytest.fixture
-def admin(db):
-    return get_user_model().objects.create_user(username="admin", email="a@example.com", password="x")
-
-
-@pytest.fixture
-def bob(db):
-    return get_user_model().objects.create_user(username="bob", email="b@example.com", password="x")
 
 
 @pytest.fixture
@@ -122,3 +111,106 @@ def test_seed_is_idempotent(admin, bob):
     assert Project.objects.filter(owner=admin).count() == 2
     assert Task.objects.filter(project__owner=admin, status="DONE").count() == 2
     assert Task.objects.filter(project__owner=admin).count() == 6
+
+
+class TestAdminsRead:
+    """Everyone manages their own tasks; library admins can READ all of them, never change them."""
+
+    def test_an_admin_sees_other_users_tasks(self, library_admin, project, admin):
+        task = services.create_task(admin, project_id=project.pk, title="mine")
+        client = client_for(library_admin)
+        assert client.get(TASKS).json()["count"] == 1
+        assert client.get(f"{TASKS}/{task.pk}").status_code == 200
+        assert client.get(PROJECTS).json()["count"] == 1
+
+    def test_but_cannot_change_them(self, library_admin, project, admin):
+        task = services.create_task(admin, project_id=project.pk, title="mine")
+        client = client_for(library_admin)
+        assert client.patch(f"{TASKS}/{task.pk}", {"title": "x"}, format="json").status_code == 403
+        assert client.patch(f"{TASKS}/{task.pk}", {"status": "DONE"}, format="json").status_code == 403
+        assert client.delete(f"{TASKS}/{task.pk}").status_code == 403
+        assert client.delete(f"{PROJECTS}/{project.pk}").status_code == 403
+        assert client.post(TASKS, {"project": str(project.pk), "title": "intruder"}, format="json").status_code == 400
+        with pytest.raises(services.TaskError):
+            services.set_status(library_admin, task.pk, "DONE")
+
+    def test_a_reader_still_sees_only_their_own(self, bob, project, admin):
+        services.create_task(admin, project_id=project.pk, title="mine")
+        assert client_for(bob).get(TASKS).json()["count"] == 0
+
+
+class TestAttachments:
+    def provisional(self, user, name="spec.txt", content=b"hello"):
+        from apps.documents.tests.helpers import upload
+
+        response = client_for(user).post("/api/v1/documents", {**upload(name, content), "provisional": "1"}, format="multipart")
+        return response.json()["id"]
+
+    def test_attach_on_create_confirms_the_uploads(self, admin, project):
+        from apps.documents.models import Document
+
+        first, second = self.provisional(admin, "a.txt", b"a"), self.provisional(admin, "b.txt", b"b")
+        response = client_for(admin).post(
+            TASKS, {"project": str(project.pk), "title": "with files", "document_ids": [first, second]}, format="json"
+        )
+        assert response.status_code == 201
+        assert sorted(a["filename"] for a in response.json()["attachments"]) == ["a.txt", "b.txt"]
+        assert Document.objects.filter(expires_at__isnull=False).count() == 0
+
+    def test_attach_on_update_is_additive_and_idempotent(self, admin, project):
+        task = services.create_task(admin, project_id=project.pk, title="t")
+        first, second = self.provisional(admin, "a.txt", b"a"), self.provisional(admin, "b.txt", b"b")
+        client_for(admin).patch(f"{TASKS}/{task.pk}", {"document_ids": [first]}, format="json")
+        body = client_for(admin).patch(f"{TASKS}/{task.pk}", {"document_ids": [first, second]}, format="json").json()
+        assert len(body["attachments"]) == 2
+
+    def test_somebody_elses_upload_is_refused_and_nothing_is_attached(self, admin, bob, project):
+        mine, theirs = self.provisional(admin, "a.txt", b"a"), self.provisional(bob, "b.txt", b"b")
+        response = client_for(admin).post(
+            TASKS, {"project": str(project.pk), "title": "x", "document_ids": [mine, theirs]}, format="json"
+        )
+        assert response.status_code == 400 and response.json()["code"] == "document_not_found"
+        assert not Task.objects.filter(title="x").exists()  # the whole request rolled back
+        from apps.documents.models import Document
+
+        assert Document.objects.get(pk=mine).expires_at is not None  # still provisional
+
+    def test_detach_removes_the_link_and_the_orphan_document(self, admin, project):
+        from apps.documents.models import Document
+
+        task = services.create_task(admin, project_id=project.pk, title="t")
+        doc = self.provisional(admin)
+        client_for(admin).patch(f"{TASKS}/{task.pk}", {"document_ids": [doc]}, format="json")
+        assert client_for(admin).delete(f"{TASKS}/{task.pk}/attachments/{doc}").status_code == 204
+        assert task.documents.count() == 0 and not Document.objects.filter(pk=doc).exists()
+        assert client_for(admin).delete(f"{TASKS}/{task.pk}/attachments/{doc}").status_code == 404
+
+    def test_detach_is_owner_only(self, admin, bob, library_admin, project):
+        task = services.create_task(admin, project_id=project.pk, title="t")
+        doc = self.provisional(admin)
+        client_for(admin).patch(f"{TASKS}/{task.pk}", {"document_ids": [doc]}, format="json")
+        assert client_for(bob).delete(f"{TASKS}/{task.pk}/attachments/{doc}").status_code == 404
+        assert client_for(library_admin).delete(f"{TASKS}/{task.pk}/attachments/{doc}").status_code == 403
+        assert task.documents.count() == 1
+
+    def test_deleting_a_task_keeps_nothing_dangling(self, admin, project):
+        task = services.create_task(admin, project_id=project.pk, title="t")
+        doc = self.provisional(admin)
+        client_for(admin).patch(f"{TASKS}/{task.pk}", {"document_ids": [doc]}, format="json")
+        assert client_for(admin).delete(f"{TASKS}/{task.pk}").status_code == 204
+        from apps.tasks.models import TaskAttachment
+
+        assert TaskAttachment.objects.count() == 0
+
+    def test_the_owner_downloads_an_attachment_other_readers_cannot(self, admin, bob, project):
+        task = services.create_task(admin, project_id=project.pk, title="t")
+        doc = self.provisional(admin)
+        client_for(admin).patch(f"{TASKS}/{task.pk}", {"document_ids": [doc]}, format="json")
+        assert client_for(admin).get(f"/api/v1/documents/{doc}/file").status_code == 200
+        assert client_for(bob).get(f"/api/v1/documents/{doc}/file").status_code == 404
+
+    def test_services_attach_only_my_own_uploads(self, admin, bob, project):
+        task = services.create_task(admin, project_id=project.pk, title="t")
+        with pytest.raises(services.TaskError) as error:
+            services.attach_documents(admin, task, [self.provisional(bob)])
+        assert error.value.code == "document_not_found"

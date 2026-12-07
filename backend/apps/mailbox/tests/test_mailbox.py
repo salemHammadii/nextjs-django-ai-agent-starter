@@ -243,7 +243,12 @@ class TestProcessing:
 
 @pytest.mark.django_db
 class TestWatchCommand:
-    def test_end_to_end_over_real_imap_with_a_real_smtp_backend_stub(self, imap, admin, agent):
+    def test_end_to_end_over_real_imap_with_a_real_smtp_backend_stub(self, imap, admin, agent, monkeypatch):
+        # The command closes its DB connections after each cycle (long-lived process). On
+        # PostgreSQL that would also close the connection holding the test transaction.
+        from django.db import connections
+
+        monkeypatch.setattr(connections, "close_all", lambda: None)
         imap.add(rfc822(subject="Hello agent", body="Please help me", message_id="<e2e@x>"))
         call_command("watch_mailbox", "--once")
         assert imap.unseen() == []  # flagged on the server

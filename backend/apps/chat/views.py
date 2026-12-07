@@ -63,7 +63,7 @@ class AgentAguiView(APIView):
             # consumed before the first byte is sent.
             async for chunk in stream_run(ctx, state):
                 yield chunk
-            # Exercise 4 hooks in here: save the transcript, generate a title...
+            # Exercise 6 (memory and conversations) hooks in here: save the transcript, generate a title...
 
         response = StreamingHttpResponse(stream(), content_type="text/event-stream")
         for key, value in SSE_HEADERS.items():

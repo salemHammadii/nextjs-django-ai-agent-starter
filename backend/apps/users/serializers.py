@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from .models import User
+from .roles import role_of
 
 
 class LoginSerializer(serializers.Serializer):
@@ -36,6 +37,7 @@ class UserSerializer(serializers.ModelSerializer):
     """Profile returned by `/auth/me`."""
 
     groups = serializers.SerializerMethodField()
+    role = serializers.SerializerMethodField()
     display_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -48,6 +50,7 @@ class UserSerializer(serializers.ModelSerializer):
             "last_name",
             "display_name",
             "groups",
+            "role",
             "is_superuser",
             "is_active",
             "date_joined",
@@ -61,6 +64,10 @@ class UserSerializer(serializers.ModelSerializer):
         if obj.is_superuser:
             names.append("SUPERUSER")
         return names
+
+    def get_role(self, obj) -> str:
+        """`"admin"` or `"reader"` (see `apps/users/roles.py`)."""
+        return role_of(obj)
 
     def get_display_name(self, obj) -> str:
         full_name = f"{obj.first_name} {obj.last_name}".strip()

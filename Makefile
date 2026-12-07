@@ -85,8 +85,18 @@ mail-test: ## Send a test mail to the agent's mailbox (answer lands in Mailpit)
 # --- Quality -------------------------------------------------------------------
 test: test-backend test-agent test-front ## All the tests (native: needs uv and pnpm)
 
-test-backend: ## Django tests (SQLite by default)
-	cd backend && uv run ruff check . && uv run pytest -q
+# The backend tests need PostgreSQL + pgvector (no SQLite): run `make infra` first. pytest creates a
+# throw-away `test_<db>` database, so your data is never touched. DATABASE_URL defaults to the
+# compose database on localhost; the password is never written here: export POSTGRES_PASSWORD
+# (the value from your .env), or export a complete DATABASE_URL.
+POSTGRES_USER ?= starter
+POSTGRES_DB   ?= starter
+POSTGRES_PORT ?= 5432
+TEST_DATABASE_URL = postgres://$(POSTGRES_USER):$${POSTGRES_PASSWORD}@localhost:$(POSTGRES_PORT)/$(POSTGRES_DB)
+
+test-backend: ## Django tests (needs Postgres: `make infra` first, and POSTGRES_PASSWORD or DATABASE_URL exported)
+	@[ -n "$$DATABASE_URL" ] || [ -n "$$POSTGRES_PASSWORD" ] || { echo "Export POSTGRES_PASSWORD (or DATABASE_URL) and run 'make infra' first."; exit 1; }
+	cd backend && uv run ruff check . && DATABASE_URL="$${DATABASE_URL:-$(TEST_DATABASE_URL)}" uv run pytest -q
 
 test-agent: ## Agent tests (fake model, no API key)
 	cd $(AGENT) && uv run pytest -q

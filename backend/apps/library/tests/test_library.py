@@ -2,7 +2,6 @@
 from datetime import timedelta
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -15,26 +14,8 @@ BOOKS, LOANS = "/api/v1/library/books", "/api/v1/library/loans"
 
 
 @pytest.fixture
-def make_user(db):
-    def _make(username, **extra):
-        return get_user_model().objects.create_user(username=username, email=f"{username}@example.com", password="x", **extra)
-
-    return _make
-
-
-@pytest.fixture
-def admin(make_user):
-    return make_user("admin")
-
-
-@pytest.fixture
-def bob(make_user):
-    return make_user("bob")
-
-
-@pytest.fixture
 def librarian(make_user):
-    return make_user("lib", is_staff=True)
+    return make_user("lib", role="admin")
 
 
 @pytest.fixture
@@ -107,7 +88,7 @@ class TestApi:
         body = client_for(admin).get(BOOKS).json()
         assert body["results"][0]["title"] == "Fluent Python" and body["results"][0]["available"] == 1
 
-    def test_only_staff_change_the_catalogue(self, admin, librarian):
+    def test_only_admins_change_the_catalogue(self, admin, librarian):
         payload = {"title": "New", "author": "A", "copies": 2}
         assert client_for(admin).post(BOOKS, payload, format="json").status_code == 403
         created = client_for(librarian).post(BOOKS, payload, format="json")
@@ -122,7 +103,7 @@ class TestApi:
         returned = client_for(admin).post(f"{LOANS}/{borrowed.json()['id']}/return")
         assert returned.status_code == 200 and returned.json()["returned_at"]
 
-    def test_loans_are_private_but_staff_see_all(self, admin, bob, librarian, book):
+    def test_loans_are_private_but_admins_see_all(self, admin, bob, librarian, book):
         services.borrow_book(admin, book.pk)
         assert client_for(admin).get(LOANS).json()["count"] == 1
         assert client_for(bob).get(LOANS).json()["count"] == 0
@@ -140,10 +121,111 @@ class TestApi:
         assert client_for(admin).get(LOANS, {"active": "1"}).json()["count"] == 1
 
 
-def test_seed_is_idempotent(admin):
+class TestBookDocument:
+    """A book carries ONE document, attached through a provisional upload."""
+
+    def provisional(self, user, content=b"# Notes\n\nA short summary about borrowing."):
+        from apps.documents.tests.helpers import upload
+
+        response = client_for(user).post("/api/v1/documents", {**upload("notes.md", content), "provisional": "1"}, format="multipart")
+        assert response.status_code == 201
+        return response.json()["id"]
+
+    def test_a_reader_cannot_create_a_book_even_with_a_document(self, bob):
+        doc = self.provisional(bob)
+        response = client_for(bob).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json")
+        assert response.status_code == 403
+        assert not Book.objects.filter(title="X").exists()
+
+    def test_an_admin_creates_a_book_with_its_document(self, librarian):
+        from apps.documents.models import Document
+
+        doc = self.provisional(librarian)
+        response = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json")
+        assert response.status_code == 201
+        body = response.json()
+        assert body["document"]["id"] == doc and body["document"]["filename"] == "notes.md"
+        assert set(body["document"]) == {"id", "title", "filename", "content_type", "size", "status"}
+        assert Document.objects.get(pk=doc).expires_at is None  # confirmed by the book
+
+    def test_a_reader_reads_the_document_summary_and_the_file(self, librarian, bob):
+        doc = self.provisional(librarian)
+        book = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json").json()
+        assert client_for(bob).get(f"{BOOKS}/{book['id']}").json()["document"]["id"] == doc
+        assert client_for(bob).get(f"/api/v1/documents/{doc}/file").status_code == 200
+
+    def test_somebody_elses_upload_cannot_be_attached(self, librarian, bob):
+        doc = self.provisional(bob)
+        response = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json")
+        assert response.status_code == 400 and response.json()["code"] == "document_not_found"
+        assert not Book.objects.filter(title="X").exists()  # nothing half-created
+
+    def test_unknown_document_id_is_refused(self, librarian):
+        payload = {"title": "X", "author": "A", "document_id": "00000000-0000-0000-0000-000000000000"}
+        assert client_for(librarian).post(BOOKS, payload, format="json").status_code == 400
+
+    def test_replacing_the_document_deletes_the_old_one(self, librarian):
+        from apps.documents.models import Document
+
+        first, second = self.provisional(librarian), self.provisional(librarian, b"second")
+        book = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": first}, format="json").json()
+        updated = client_for(librarian).patch(f"{BOOKS}/{book['id']}", {"document_id": second}, format="json")
+        assert updated.status_code == 200 and updated.json()["document"]["id"] == second
+        assert not Document.objects.filter(pk=first).exists()
+
+    def test_patching_without_document_id_keeps_the_file(self, librarian):
+        doc = self.provisional(librarian)
+        book = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json").json()
+        assert client_for(librarian).patch(f"{BOOKS}/{book['id']}", {"title": "Y"}, format="json").json()["document"]["id"] == doc
+        # Re-sending the SAME id (a form saved unchanged) is a no-op, not an error.
+        assert client_for(librarian).patch(f"{BOOKS}/{book['id']}", {"document_id": doc}, format="json").status_code == 200
+
+    def test_null_removes_the_document(self, librarian):
+        from apps.documents.models import Document
+
+        doc = self.provisional(librarian)
+        book = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json").json()
+        body = client_for(librarian).patch(f"{BOOKS}/{book['id']}", {"document_id": None}, format="json").json()
+        assert body["document"] is None and not Document.objects.filter(pk=doc).exists()
+
+    def test_deleting_a_book_deletes_its_document(self, librarian):
+        from apps.documents.models import Document
+
+        doc = self.provisional(librarian)
+        book = client_for(librarian).post(BOOKS, {"title": "X", "author": "A", "document_id": doc}, format="json").json()
+        assert client_for(librarian).delete(f"{BOOKS}/{book['id']}").status_code == 204
+        assert not Document.objects.filter(pk=doc).exists()
+
+    def test_a_book_with_loans_cannot_be_deleted(self, librarian, admin, book):
+        services.borrow_book(admin, book.pk)
+        response = client_for(librarian).delete(f"{BOOKS}/{book.pk}")
+        assert response.status_code == 409 and response.json()["code"] == "book_has_loans"
+        assert Book.objects.filter(pk=book.pk).exists()
+
+    def test_readers_cannot_update_or_delete(self, bob, book):
+        assert client_for(bob).patch(f"{BOOKS}/{book.pk}", {"title": "Hacked"}, format="json").status_code == 403
+        assert client_for(bob).delete(f"{BOOKS}/{book.pk}").status_code == 403
+
+    def test_services_check_the_role_themselves(self, bob):
+        """The agent calls services directly: the rule must not live only in the view."""
+        with pytest.raises(services.LibraryError) as error:
+            services.create_book(bob, title="X", author="A")
+        assert error.value.code == "forbidden"
+
+    def test_search_matches_the_text_of_the_book_document(self, librarian, book):
+        doc = self.provisional(librarian, b"A guide to quokkas and wombats.")
+        client_for(librarian).patch(f"{BOOKS}/{book.pk}", {"document_id": doc}, format="json")
+        assert client_for(librarian).get(BOOKS, {"q": "wombats"}).json()["count"] == 1
+        assert client_for(librarian).get(BOOKS, {"q": "zebra"}).json()["count"] == 0
+
+
+def test_seed_is_idempotent(admin, make_user):
+    make_user("librarian", role="admin")
     call_command("seed_demo_library")
     call_command("seed_demo_library")
     assert Book.objects.count() == 10
+    assert Book.objects.filter(document__isnull=False).count() == 3
+    assert Book.objects.get(title="Refactoring").document.chunks.exists()
     assert Loan.objects.filter(borrower=admin, returned_at__isnull=True).count() == 1
 
 

@@ -1,9 +1,10 @@
 """Base settings, shared by every environment. Env-driven via python-decouple."""
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from decouple import Csv, config
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -33,6 +34,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.postgres",  # ArrayField, full-text search
     # Third party
     "corsheaders",
     "rest_framework",
@@ -83,22 +85,41 @@ TEMPLATES = [
 ]
 
 # --- Database ---------------------------------------------------------------
+# PostgreSQL only, tests included: the documents schema relies on pgvector, on a
+# full-text trigger and on ArrayField, none of which exist in SQLite. There is
+# deliberately no fallback, so a missing variable fails loudly instead of
+# silently running on another engine.
+#
+# Docker passes DATABASE_URL explicitly. Run natively (backend on your machine), it
+# is usually left unset: we then build it from the SAME `POSTGRES_*` variables of
+# `.env` that the compose Postgres uses, on localhost. One password, one place.
 DATABASE_URL = config("DATABASE_URL", default="")
+if not DATABASE_URL:
+    _pg_password = config("POSTGRES_PASSWORD", default="")
+    if not _pg_password:
+        raise ImproperlyConfigured(
+            "No database configured. This project needs PostgreSQL (pgvector image): start it with "
+            "`make infra`, and set POSTGRES_PASSWORD in .env (or a full DATABASE_URL, e.g. "
+            "postgres://starter:<password>@localhost:5432/starter). See .env.example."
+        )
+    DATABASE_URL = "postgres://{user}:{password}@localhost:{port}/{db}".format(
+        user=quote(config("POSTGRES_USER", default="starter"), safe=""),
+        password=quote(_pg_password, safe=""),
+        port=config("POSTGRES_PORT", default="5432"),
+        db=config("POSTGRES_DB", default="starter"),
+    )
 
-if DATABASE_URL:
-    _parsed = urlparse(DATABASE_URL)
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": _parsed.path.lstrip("/"),
-            "USER": _parsed.username or "",
-            "PASSWORD": _parsed.password or "",
-            "HOST": _parsed.hostname or "localhost",
-            "PORT": str(_parsed.port or "5432"),
-        }
+_parsed = urlparse(DATABASE_URL)
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": _parsed.path.lstrip("/"),
+        "USER": unquote(_parsed.username or ""),
+        "PASSWORD": unquote(_parsed.password or ""),
+        "HOST": _parsed.hostname or "localhost",
+        "PORT": str(_parsed.port or "5432"),
     }
-else:  # zero-config fallback so `pytest` works without Docker
-    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
+}
 
 AUTH_USER_MODEL = "users.User"
 
@@ -296,6 +317,14 @@ CHAT_BODY_MAX_BYTES = config("CHAT_BODY_MAX_BYTES", default=5 * 1024 * 1024, cas
 # The backend and the Celery worker MUST point at the same folder.
 STORAGE_ROOT = config("STORAGE_ROOT", default="var/storage")
 DOCUMENT_MAX_UPLOAD_BYTES = config("DOCUMENT_MAX_UPLOAD_BYTES", default=20 * 1024 * 1024, cast=int)
+# A provisional upload (a file sent BEFORE the form that attaches it) is purged after
+# this delay if nothing attached it. See apps/documents/provisional.py.
+DOCUMENT_PROVISIONAL_TTL_HOURS = config("DOCUMENT_PROVISIONAL_TTL_HOURS", default=24, cast=int)
+# Size of the vectors stored in `DocumentChunk.embedding` / `Document.embedding`.
+# It is baked into the column type AND the HNSW index by the migration: changing it
+# later means a new migration (alter the column, rebuild the index) and re-embedding
+# every chunk. Pick it from your embedding model (1024 = bge-m3; OpenAI small = 1536).
+EMBEDDING_DIMENSIONS = config("EMBEDDING_DIMENSIONS", default=1024, cast=int)
 # Keep Django's in-memory upload limit in line with ours.
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 

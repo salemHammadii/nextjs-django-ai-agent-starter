@@ -66,7 +66,7 @@ function ErrorBridge({
  * and you start a new conversation. Django prefixes it with the user id before
  * forwarding it, so two users can never share a thread.
  *
- * Exercise 4 replaces this `useState` with a list of conversations stored in
+ * Exercise 6 replaces this `useState` with a list of conversations stored in
  * the database.
  */
 export function AssistantChat({ config, onError }: Props) {

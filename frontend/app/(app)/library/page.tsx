@@ -1,34 +1,41 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable, type DataTableColumn, type DataTableRow } from "@/components/data-table";
+import { DocumentPreviewDialog } from "@/components/document-preview";
+import { BookForm } from "@/components/library/book-form";
+import { bookColumns } from "@/components/library/book-columns";
+import type { Book, Loan } from "@/components/library/book-types";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiJson } from "@/lib/api-fetch";
+import { previewableFromSummary, type PreviewableDocument } from "@/lib/document-preview";
+import { useRole } from "@/lib/use-role";
 import { useServerTable } from "@/lib/use-server-table";
 import { cn } from "@/lib/utils";
 
-type Book = { id: string; title: string; author: string; year: number | null; copies: number; available: number };
-type Loan = {
-  id: string;
-  book_title: string;
-  book_author: string;
-  borrower: string;
-  borrowed_at: string;
-  due_at: string;
-  returned_at: string | null;
-  is_overdue: boolean;
-};
 type Page<T> = { count: number; results: T[] };
 
 const asRows = <T,>(items: T[]) => items as unknown as DataTableRow[];
 const date = (iso: string) => new Date(iso).toLocaleDateString();
 
-/** Library: browse the catalogue, borrow a book, return it. All rules live in Django (`apps/library/services.py`). */
+/**
+ * Library: browse the catalogue, borrow a book, return it. Admins also manage the
+ * catalogue (add, edit, delete, attach a file). All rules live in Django
+ * (`apps/library/services.py`); the role only decides what this page shows.
+ */
 export default function LibraryPage() {
+  const { isAdmin } = useRole();
+  // `null` = closed, `"new"` = creating, a Book = editing it. Mounted only while open (see BookForm).
+  const [editing, setEditing] = useState<Book | "new" | null>(null);
+  const [toDelete, setToDelete] = useState<Book | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [preview, setPreview] = useState<PreviewableDocument | null>(null);
   const [tab, setTab] = useState<"catalogue" | "loans">("catalogue");
   // The catalogue is paginated, searched and filtered by Django (see lib/use-server-table.ts).
   const catalogue = useServerTable<Book>({ endpoint: "/api/library/books", syncUrl: true });
@@ -60,41 +67,30 @@ export default function LibraryPage() {
     await Promise.all([catalogue.refresh(), loadLoans()]);
   }
 
-  const bookColumns: DataTableColumn[] = [
-    { key: "title", label: "Title" },
-    { key: "author", label: "Author" },
-    { key: "year", label: "Year" },
-    {
-      key: "available",
-      label: "Available",
-      render: (row) => {
-        const book = row as unknown as Book;
-        return (
-          <span className={cn(book.available === 0 && "text-destructive")}>
-            {book.available} / {book.copies}
-          </span>
-        );
-      },
-    },
-    {
-      key: "actions",
-      label: "",
-      render: (row) => {
-        const book = row as unknown as Book;
-        return (
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              disabled={book.available === 0 || busy === book.id}
-              onClick={() => void act(book.id, `/api/library/books/${book.id}/borrow`, `You borrowed “${book.title}”.`)}
-            >
-              Borrow
-            </Button>
-          </div>
-        );
-      },
-    },
-  ];
+  const columns = bookColumns({
+    isAdmin,
+    busyId: busy,
+    onBorrow: (book) => void act(book.id, `/api/library/books/${book.id}/borrow`, `You borrowed “${book.title}”.`),
+    onPreview: (book) => book.document && setPreview(previewableFromSummary(book.document)),
+    onEdit: setEditing,
+    onDelete: setToDelete,
+  });
+
+  async function confirmDelete() {
+    if (!toDelete) return;
+    setDeleting(true);
+    const result = await apiJson(`/api/library/books/${toDelete.id}`, { method: "DELETE", fallback: "Could not delete the book." });
+    setDeleting(false);
+    if (result.ok) {
+      toast.success(`“${toDelete.title}” deleted`);
+      setToDelete(null);
+      await catalogue.refresh();
+    } else if (!result.silent) {
+      // e.g. `book_has_loans`: a book with loans cannot be deleted.
+      toast.error(result.message);
+      setToDelete(null);
+    }
+  }
 
   const loanColumns: DataTableColumn[] = [
     { key: "book_title", label: "Book" },
@@ -140,11 +136,18 @@ export default function LibraryPage() {
 
   return (
     <div className="mx-auto flex h-full max-w-5xl flex-col gap-4 overflow-auto p-6">
-      <div>
-        <h1 className="text-xl font-semibold">Library</h1>
-        <p className="text-sm text-muted-foreground">
-          A demo business app. Later, your agent will borrow and return books for you, through the very same rules.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Library</h1>
+          <p className="text-sm text-muted-foreground">
+            A demo business app. Later, your agent will borrow and return books for you, through the very same rules.
+          </p>
+        </div>
+        {isAdmin && (
+          <Button onClick={() => setEditing("new")}>
+            <Plus className="size-4" /> Add book
+          </Button>
+        )}
       </div>
 
       <div className="flex gap-2" role="tablist">
@@ -181,7 +184,7 @@ export default function LibraryPage() {
             </label>
           </div>
           <DataTable
-            columns={bookColumns}
+            columns={columns}
             rows={asRows(catalogue.rows)}
             getRowId={(row) => (row as unknown as Book).id}
             loading={catalogue.isLoading}
@@ -209,6 +212,23 @@ export default function LibraryPage() {
           emptyMessage="You have no book out. Borrow one from the catalogue."
         />
       )}
+
+      {editing && (
+        <BookForm
+          book={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => void catalogue.refresh()}
+        />
+      )}
+      <DocumentPreviewDialog document={preview} onClose={() => setPreview(null)} />
+      <ConfirmDialog
+        open={toDelete !== null}
+        onOpenChange={(open) => !open && setToDelete(null)}
+        title="Delete this book?"
+        description={`“${toDelete?.title ?? ""}” and its file will be removed. This cannot be undone.`}
+        onConfirm={() => void confirmDelete()}
+        pending={deleting}
+      />
     </div>
   );
 }

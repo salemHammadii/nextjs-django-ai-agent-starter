@@ -88,3 +88,8 @@ export function previewMode({ mime, name }: Pick<PreviewableDocument, "mime" | "
 export function documentUrl(id: string): string {
   return `/api/documents/${id}/file`;
 }
+
+/** Any API document summary (`{id, filename, content_type, size}`) as a previewable document. */
+export function previewableFromSummary(doc: { id: string; filename: string; title?: string; content_type: string; size: number | null }): PreviewableDocument {
+  return { name: doc.filename || doc.title || "document", mime: doc.content_type, url: documentUrl(doc.id), size: doc.size };
+}

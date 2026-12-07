@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
-export type DialogField = { name: string; label: string; type?: "text" | "date" | "textarea" | "select"; required?: boolean; options?: { value: string; label: string }[] };
+export type DialogField = { name: string; label: string; type?: "text" | "date" | "number" | "textarea" | "select"; required?: boolean; options?: { value: string; label: string }[]; min?: number };
 
 /**
  * A small create form in a dialog, driven by a list of fields. Used for projects
@@ -22,6 +22,8 @@ export function FormDialog({
   submitLabel,
   onSubmit,
   extra,
+  initialValues,
+  submitDisabled = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -31,9 +33,14 @@ export function FormDialog({
   submitLabel: string;
   /** Returns an error message to show, or null on success (the dialog then closes). */
   onSubmit: (values: Record<string, string>) => Promise<string | null>;
+  /** Anything that is not a plain text field (e.g. a `DocumentField`), rendered above the buttons. */
   extra?: ReactNode;
+  /** Starting values (edit mode). Read once: change the component `key`, or mount it only while open, to reset. */
+  initialValues?: Record<string, string>;
+  /** Blocks the submit button (e.g. while a file is still uploading). */
+  submitDisabled?: boolean;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(initialValues ?? {});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -43,7 +50,7 @@ export function FormDialog({
     const message = await onSubmit(values);
     setPending(false);
     if (message) return setError(message);
-    setValues({});
+    setValues(initialValues ?? {});
     setError(null);
     onOpenChange(false);
   }
@@ -93,7 +100,7 @@ export function FormDialog({
                     ))}
                   </select>
                 ) : (
-                  <Input {...common} type={field.type ?? "text"} onChange={(event) => set(event.target.value)} />
+                  <Input {...common} type={field.type ?? "text"} min={field.min} onChange={(event) => set(event.target.value)} />
                 )}
               </div>
             );
@@ -104,7 +111,7 @@ export function FormDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
               Cancel
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || submitDisabled}>
               {pending ? "Saving…" : submitLabel}
             </Button>
           </DialogFooter>

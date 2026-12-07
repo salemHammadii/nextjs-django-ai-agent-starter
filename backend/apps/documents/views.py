@@ -12,7 +12,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.documents import search, storage
+from apps.documents import lifecycle, provisional, search, storage
 from apps.documents.acl import visible_documents
 from apps.documents.models import Document
 from apps.documents.serializers import DocumentSerializer, DocumentUploadSerializer
@@ -90,6 +90,7 @@ class DocumentListCreateView(APIView):
                 size=stored.size,
                 sha256=stored.sha256,
                 storage_key=stored.key,
+                expires_at=provisional.new_deadline() if form.validated_data["provisional"] else None,
             )
             schedule_processing(document)
         return Response(DocumentSerializer(document).data, status=status.HTTP_201_CREATED)
@@ -103,21 +104,26 @@ def _get_visible(request, pk) -> Document:
 
 
 class DocumentDetailView(APIView):
-    """GET /documents/<id> and DELETE /documents/<id>."""
+    """GET /documents/<id> and DELETE /documents/<id>[?provisional=1]."""
 
     def get(self, request, pk):
         return Response(DocumentSerializer(_get_visible(request, pk)).data)
 
     def delete(self, request, pk):
+        # "Abandon" (a form was cancelled): only ever removes a PROVISIONAL upload of the
+        # caller. Always 204: the answer must not tell a confirmed document from a missing one.
+        if request.query_params.get("provisional") in ("1", "true"):
+            provisional.abandon(request.user, pk)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
         document = _get_visible(request, pk)
-        key, document_id = document.storage_key, document.pk
+        # Seeing a document (e.g. a book's file) does not give the right to delete it.
+        if document.owner_id != request.user.pk and not request.user.is_superuser:
+            return _error("Only the owner can delete this document.", "forbidden", status.HTTP_403_FORBIDDEN)
+        if lifecycle.is_attached(document):
+            return _error("This document is attached to a book or a task: detach it first.", "document_in_use", 409)
         with transaction.atomic():
-            document.delete()
-            # Deduplicated blobs: only remove the file when no other row uses it.
-            orphan = not Document.objects.filter(storage_key=key).exists()
-        search.remove_from_index(document_id)
-        if orphan:
-            storage.delete(key)
+            lifecycle.delete_document(document)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

@@ -29,7 +29,7 @@ export type AssistantRuntimeOptions = {
  * Django, Django talks to agent-service. Nothing else.
  *
  * The runtime keeps its own thread history in memory (default runner). That is
- * enough for a single session; exercise 4 moves conversations to Django.
+ * enough for a single session; exercise 6 moves conversations to Django.
  */
 export function createAssistantRuntime(options: AssistantRuntimeOptions) {
   const runtime = new CopilotRuntime({

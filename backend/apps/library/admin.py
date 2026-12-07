@@ -5,7 +5,8 @@ from .models import Book, Loan
 
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
-    list_display = ("title", "author", "year", "copies")
+    list_display = ("title", "author", "year", "copies", "document")
+    raw_id_fields = ("document",)
     search_fields = ("title", "author", "isbn")
 
 

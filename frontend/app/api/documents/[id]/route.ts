@@ -1,3 +1,5 @@
+import type { NextRequest } from "next/server";
+
 import { jsonError, passthroughJson } from "@/lib/bff";
 import { serverDjangoFetch } from "@/lib/server-fetch";
 
@@ -17,8 +19,14 @@ export async function GET(_request: Request, context: Context) {
   return passthroughJson(await serverDjangoFetch(path));
 }
 
-export async function DELETE(_request: Request, context: Context) {
+/**
+ * DELETE /api/documents/<id>[?provisional=1]. The flag is forwarded on purpose:
+ * it is the safe "abandon" of an upload (Django then only deletes a still
+ * provisional document of the caller). Any other query parameter is dropped.
+ */
+export async function DELETE(request: NextRequest, context: Context) {
   const path = await documentPath(context);
   if (!path) return jsonError("Document not found.", "not_found", 404);
-  return passthroughJson(await serverDjangoFetch(path, { method: "DELETE" }));
+  const provisional = request.nextUrl.searchParams.get("provisional") === "1" ? "?provisional=1" : "";
+  return passthroughJson(await serverDjangoFetch(`${path}${provisional}`, { method: "DELETE" }));
 }

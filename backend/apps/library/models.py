@@ -14,6 +14,9 @@ class Book(TimeStampedModel):
     isbn = models.CharField(max_length=20, blank=True)
     year = models.PositiveSmallIntegerField(null=True, blank=True)
     copies = models.PositiveSmallIntegerField(default=1)
+    # The book's file (a PDF, say). Attached through a provisional upload, see
+    # `services.create_book`. SET_NULL: losing the file must never delete the book.
+    document = models.ForeignKey("documents.Document", null=True, blank=True, on_delete=models.SET_NULL, related_name="books")
 
     class Meta:
         ordering = ["title"]

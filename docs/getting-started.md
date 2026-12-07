@@ -58,7 +58,8 @@ Each prints 64 hexadecimal characters. Run it once per secret below and paste ea
 
 You can leave the `MAIL_*` variables as they are (they point to GreenMail and Mailpit in the compose file).
 
-`DATABASE_URL`, `REDIS_URL` and `TYPESENSE_ENABLED` are commented out: **leave them that way for Docker**. The compose
+`DATABASE_URL`, `REDIS_URL` and `TYPESENSE_ENABLED` are commented out: **leave them that way for Docker** (the database
+is PostgreSQL with pgvector, started by compose). The compose
 file provides the right internal values itself.
 
 ## 4. Choose the model
@@ -89,7 +90,7 @@ LLM_API_KEY=<your key>
    LLM_API_BASE=http://host.docker.internal:11434
    ```
    `host.docker.internal` lets the container reach your machine. A small local model often calls tools badly: that
-   matters for exercises 1 to 3. On **Linux**, Ollama listens on `127.0.0.1` only by default: start it with
+   matters for exercises 01 to 03. On **Linux**, Ollama listens on `127.0.0.1` only by default: start it with
    `OLLAMA_HOST=0.0.0.0` so the container can reach it.
 
 ## 5. Start
@@ -137,9 +138,23 @@ The addresses below use the defaults.)
 | Test mailbox | <http://localhost:8025> |
 | API and its explorer | <http://localhost:8500/api/schema/swagger-ui/> |
 
-1. Sign in with **`admin` / `Student12345`**. `bob` and `librarian` have the same password.
+1. Sign in with **`admin` / `Student12345`** (see the demo users below).
 2. Open **Chat** and write "Hello". An answer must appear word by word.
 3. Try **Library** (borrow a book), **Tasks** and **Documents** (upload a `.docx` or `.txt`, then search a word it contains).
+4. Sign in as `bob` (a reader) and compare: the catalogue has no "Add a book" button for him.
+
+### Demo users
+
+Created by `make seed` (`manage.py seed_demo_users`), safe to run again.
+
+| User | Password | Role | What it can do |
+|---|---|---|---|
+| `admin` | `Student12345` | `admin` | Manage the catalogue (books and their files), read every loan and task. A normal user named admin, not the Django superuser. |
+| `librarian` | `Student12345` | `admin` | Same as `admin`. |
+| `bob` | `Student12345` | `reader` | Browse and search the catalogue, borrow and return books, manage their own tasks. |
+| `root` | `Root12345` | superuser | Only for the Django admin `/admin/`. The API refuses to sign in a superuser. |
+
+A user in no group is a reader. Roles are explained in [`architecture.md`](architecture.md#roles).
 
 If something is wrong, look at the services and the logs:
 
@@ -167,6 +182,11 @@ docker compose down -v
 `POSTGRES_PASSWORD` afterwards, Postgres keeps the old one and the backend can no longer connect. Run
 `docker compose down -v` and start again.
 
+**The database image changed.** The compose file uses `pgvector/pgvector:pg16` (PostgreSQL 16 plus the `vector`
+extension that the documents schema needs), no longer `postgres:16-alpine`. Their data volumes do not mix. If you
+started the project before this change, erase the old volume **once**: `make reset` (it asks first), then `make up`.
+Without it the backend fails to start with a database error.
+
 After any change to `.env`, run `docker compose up -d` to recreate the affected containers.
 
 **Changing the code: no rebuild needed.** `docker-compose.override.yml` (loaded automatically) mounts your code into
@@ -185,9 +205,36 @@ To run like production (code baked into the images, no reload), skip the overrid
 
 ## 8. Develop natively (optional)
 
-See the README, "Develop natively". In short: infrastructure stays in Docker
-(`docker compose up -d postgres redis typesense mailpit`), you uncomment `DATABASE_URL`, `REDIS_URL`,
-`TYPESENSE_ENABLED` and `TYPESENSE_HOST` in `.env`, and you run backend, agent and frontend in three terminals.
+See the README, "Develop natively". In short: infrastructure stays in Docker (`make infra`, which starts Postgres,
+Redis, Typesense and Mailpit), you uncomment `REDIS_URL`, `TYPESENSE_ENABLED` and `TYPESENSE_HOST` in `.env`, and you
+run backend, agent and frontend in three terminals.
+
+**PostgreSQL everywhere.** There is no SQLite: not in development, not in tests. A backend run on your machine finds the
+database by itself: if `DATABASE_URL` is empty, `config/settings/base.py` builds it from `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_DB` and `POSTGRES_PORT` of your `.env`, on `localhost`. If none is set it stops with a
+message that tells you to run `make infra`.
+
+## 9. Run the tests
+
+The backend tests need the Postgres container (with pgvector):
+
+```bash
+make infra                         # starts Postgres, Redis, Typesense, Mailpit
+export POSTGRES_PASSWORD=<the value in your .env>      # PowerShell: $env:POSTGRES_PASSWORD="<value>"
+make test-backend                  # ruff + pytest
+make test-agent                    # the agent, with a fake model, no API key
+make test-front                    # types, lint, vitest
+```
+
+pytest creates a throw-away `test_<db>` database next to yours and drops it afterwards: your data is never touched.
+You can also export a complete `DATABASE_URL` instead of `POSTGRES_PASSWORD`. To run a single file:
+`cd backend && uv run pytest apps/library -q`. Why Postgres and not SQLite:
+[system design, section 11](system-design.md#11-let-the-database-enforce-the-invariants).
+
+## 10. Where to go next
+
+Read [`system-design.md`](system-design.md) (the practices this project applies), then start the
+[exercises](exercises/README.md).
 
 ## Common problems
 
@@ -196,6 +243,8 @@ See the README, "Develop natively". In short: infrastructure stays in Docker
 | `set POSTGRES_PASSWORD in .env` when starting | The variable is empty or missing: fill it in (same for `TYPESENSE_API_KEY`). |
 | The chat says "Agent unavailable" or "unreachable" | The agent is not running or `INTERNAL_TOKEN` differs between services: use one `.env` and recreate with `docker compose up -d`. |
 | The chat says the provider is saturated, or access refused | Quota, a wrong `*_API_KEY`, or a model that no longer exists: check `LLM_MODEL` and the key. |
+| The backend exits with a `vector` extension error (`could not open extension control file`, `type "vector" does not exist`) | The database is on the old `postgres:16-alpine` image or volume. Use the pgvector image and erase the old volume once: `make reset`, then `make up`. |
+| A native backend or the tests stop with "No database configured" | Start Postgres (`make infra`) and set `POSTGRES_PASSWORD` in `.env` (or export `DATABASE_URL`). |
 | The backend exits with `password authentication failed for user "starter"` | The Postgres volume of a previous run keeps its old password. Either put the old password back in `.env`, or erase the volumes (and the demo data with them): `docker compose down -v`. |
 | `port is already allocated` / `address already in use` | Another program uses the port. Set another one in `.env` (`FRONTEND_PORT`, `BACKEND_PORT`, `AGENT_PORT`, `POSTGRES_PORT`... see "Host ports" in `.env.example`), then `docker compose up -d`. |
 | The frontend image fails to build | That is the point of a production build: read the single error it prints (a missing import, a type error). Fix it and rebuild; `docker build --target check ./frontend` runs types, lint and tests alone. |
