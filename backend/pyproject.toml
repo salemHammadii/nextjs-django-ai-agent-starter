@@ -20,6 +20,7 @@ dependencies = [
     "typesense>=1.0",
     # Optional directory login: only imported when LDAP_AUTH_ENABLED=True.
     "django-python3-ldap>=0.16.1",
+    "starlette>=1.10.0",
 ]
 
 [project.optional-dependencies]

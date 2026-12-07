@@ -14,7 +14,7 @@ FRONT   := frontend
 MANAGE  := $(COMPOSE) exec backend uv run python manage.py
 
 .DEFAULT_GOAL := help
-.PHONY: help env up down restart ps logs build rebuild migrate seed superuser shell-backend \
+.PHONY: help env up prod down restart ps logs build rebuild migrate seed superuser shell-backend \
         reset health test test-backend test-agent test-front lint check-front \
         infra dev-backend dev-agent dev-front dev-worker mail-test
 
@@ -35,10 +35,13 @@ up: ## Build, start in order, return when every service is healthy
 	@echo "App:      http://localhost:$${FRONTEND_PORT:-3000}  (admin / Student12345)"
 	@echo "Mailbox:  http://localhost:$${MAILPIT_UI_PORT:-8025}"
 
+prod: ## Production-like run: code baked into the images, no reload (ignores docker-compose.override.yml)
+	$(COMPOSE) -f docker-compose.yml up -d --build --wait
+
 down: ## Stop everything (data kept)
 	$(COMPOSE) down
 
-restart: ## Restart the application services (after a .env change, prefer 'make up')
+restart: ## Restart the app services: picks up worker/watcher code and new dependencies (backend and agent reload alone)
 	$(COMPOSE) restart backend celery-worker mail-watcher agent-service frontend
 
 ps: ## State and health of the containers
@@ -101,8 +104,9 @@ check-front: ## Frontend quality gate in Docker (types, lint, tests), starts not
 infra: ## Start only the infrastructure in Docker (Postgres, Redis, Typesense, Mailpit)
 	$(COMPOSE) up -d --wait postgres redis typesense mailpit
 
-dev-backend: ## Django on :8500 (ASGI, reload), after migrations and demo data
+dev-backend: ## Django on :8500 (ASGI, reload), after migrations, static files and demo data
 	cd backend && uv sync && uv run python manage.py migrate && \
+	uv run python manage.py collectstatic --noinput -v 0 && \
 	uv run python manage.py seed_demo_users && uv run python manage.py seed_demo_library && \
 	uv run python manage.py seed_demo_tasks && \
 	uv run uvicorn config.asgi:application --port 8500 --reload

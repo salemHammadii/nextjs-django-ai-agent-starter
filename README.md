@@ -39,6 +39,9 @@ docker compose up -d --build --wait   # builds, starts in order, returns when ev
 docker compose logs -f backend        # then follow ONE service at a time
 ```
 
+Your code is **mounted** into the containers (`docker-compose.override.yml`): the backend and the agent reload by
+themselves when you save, no rebuild needed. Details: [`docs/getting-started.md`](docs/getting-started.md), step 7.
+
 **With `make`** (the same commands, shorter; `make` alone lists them all):
 
 ```bash
@@ -75,6 +78,7 @@ In `.env`, uncomment `DATABASE_URL` and `REDIS_URL` (the `localhost` versions). 
 cd backend
 uv sync
 uv run python manage.py migrate
+uv run python manage.py collectstatic --noinput   # admin CSS/JS: uvicorn does not serve them by itself
 uv run python manage.py seed_demo_users
 uv run python manage.py seed_demo_library
 uv run python manage.py seed_demo_tasks
@@ -129,20 +133,34 @@ Full, commented list: [`.env.example`](.env.example).
 
 ## Try the e-mail channel
 
+Locally nothing leaves your machine: **Mailpit** catches every outgoing mail and **GreenMail** plays the watched
+mailbox. Why, and how to switch to a real Gmail account: [`docs/getting-started.md`, "Mail"](docs/getting-started.md#mail-mailpit-greenmail-or-a-real-gmail-account).
+
+**In Docker** the `mail-watcher` service already polls the mailbox every 10 seconds: just send a mail and wait.
+
+```bash
+make mail-test                       # or: docker compose exec backend uv run python manage.py send_test_mail admin@example.com "What can you do?"
+docker compose logs -f mail-watcher  # watch it pick the mail up and answer
+```
+
+The agent's answer lands in Mailpit (<http://localhost:8025>). GreenMail plays the IMAP mailbox. One poll by hand
+also works (`docker compose exec backend uv run python manage.py watch_mailbox --once`), but the running
+`mail-watcher` has usually answered first.
+
+**Natively** (backend on your machine, GreenMail and Mailpit still in Docker), leave `EMAIL_HOST` and `MAIL_IMAP_HOST`
+commented in `.env` (they then default to `localhost`), then:
+
 ```bash
 cd backend
 uv run python manage.py send_test_mail admin@example.com "What can you do?"
 uv run python manage.py watch_mailbox --once
 ```
 
-The agent's answer lands in Mailpit (<http://localhost:8025>). In Docker, the `mail-watcher` service runs continuously
-and GreenMail plays the IMAP mailbox.
-
 ## Tests
 
 ```bash
 cd backend && uv run pytest -q && cd ..                 # ~150 tests (SQLite by default; set DATABASE_URL for PostgreSQL)
-cd microservices/agent-service && uv run pytest -q && cd ../..# the agent, with a fake model (no API key)
+cd microservices/agent-service && uv run pytest -q && cd ../..  # the agent, with a fake model (no API key)
 cd frontend && pnpm typecheck && pnpm lint && pnpm test && cd ..
 ```
 

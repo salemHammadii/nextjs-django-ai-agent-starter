@@ -3,6 +3,9 @@
 #     docker compose up -d --build --wait
 # Then follow ONE service at a time:   docker compose logs -f backend
 #
+# docker-compose.override.yml (loaded automatically) mounts your code for development:
+# the backend and the agent reload on save, no rebuild needed. See that file.
+#
 # Start order (each arrow waits for "healthy"):
 #   postgres, redis -> backend (migrations + demo data) -> celery-worker, mail-watcher, frontend
 #                      agent-service ------------------> mail-watcher
@@ -66,6 +69,7 @@ services:
     build: ./backend
     command: >
       sh -c "uv run python manage.py migrate --noinput &&
+             uv run python manage.py collectstatic --noinput -v 0 &&
              uv run python manage.py seed_demo_users &&
              uv run python manage.py seed_demo_library &&
              uv run python manage.py seed_demo_tasks &&
@@ -82,9 +86,27 @@ services:
       LDAP_AUTH_ENABLED: ${LDAP_AUTH_ENABLED:-False}
       OTP_ENABLED: ${OTP_ENABLED:-False}
       EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
-      EMAIL_HOST: mailpit
-      EMAIL_PORT: "1025"
+      # Mailpit by default (a fake SMTP that keeps every mail, UI on :8025); set EMAIL_* in .env for a real one.
+      EMAIL_HOST: ${EMAIL_HOST:-mailpit}
+      EMAIL_PORT: ${EMAIL_PORT:-1025}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-False}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-noreply@example.com}
+      # Mail channel, shared by EVERY Django container: the mail-watcher service, but also
+      # `docker compose exec backend ... watch_mailbox --once` (without these, the backend
+      # container looked for the mailbox on its own localhost: "Connection refused").
       MAIL_TEST_SMTP_HOST: greenmail
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-imap}
+      MAIL_IMAP_HOST: ${MAIL_IMAP_HOST:-greenmail}
+      MAIL_IMAP_PORT: ${MAIL_IMAP_PORT:-3143}
+      MAIL_IMAP_USER: ${MAIL_IMAP_USER:-assistant@example.com}
+      # GreenMail (the local test mailbox) uses the e-mail address as the password.
+      MAIL_IMAP_PASSWORD: ${MAIL_IMAP_PASSWORD:-assistant@example.com}
+      MAIL_IMAP_SSL: ${MAIL_IMAP_SSL:-False}
+      MAIL_REPLY_FROM: ${MAIL_REPLY_FROM:-assistant@example.com}
+      MAIL_ALLOWED_DOMAINS: ${MAIL_ALLOWED_DOMAINS:-example.com}
+      MAIL_REQUIRE_AUTH_RESULTS: ${MAIL_REQUIRE_AUTH_RESULTS:-False}
       # Documents: the backend AND the worker share this folder (a volume).
       STORAGE_ROOT: /var/lib/starter-storage
       TYPESENSE_ENABLED: "True"
@@ -157,17 +179,7 @@ services:
   mail-watcher:
     build: ./backend
     command: uv run python manage.py watch_mailbox
-    environment:
-      <<: *backend-env
-      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-imap}
-      MAIL_IMAP_HOST: ${MAIL_IMAP_HOST:-greenmail}
-      MAIL_IMAP_PORT: ${MAIL_IMAP_PORT:-3143}
-      MAIL_IMAP_USER: ${MAIL_IMAP_USER:-assistant@example.com}
-      # GreenMail (the local test mailbox) uses the e-mail address as the password.
-      MAIL_IMAP_PASSWORD: ${MAIL_IMAP_PASSWORD:-assistant@example.com}
-      MAIL_REPLY_FROM: ${MAIL_REPLY_FROM:-assistant@example.com}
-      MAIL_ALLOWED_DOMAINS: ${MAIL_ALLOWED_DOMAINS:-example.com}
-      MAIL_REQUIRE_AUTH_RESULTS: ${MAIL_REQUIRE_AUTH_RESULTS:-False}
+    environment: *backend-env
     restart: unless-stopped
     # No HTTP here either: healthy = the watcher process (PID 1) is alive.
     healthcheck:

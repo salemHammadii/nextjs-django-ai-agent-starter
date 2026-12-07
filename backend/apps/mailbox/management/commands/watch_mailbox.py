@@ -44,7 +44,11 @@ class Command(BaseCommand):
             return
 
         poll = int(options["poll"] or settings.MAIL_POLL_SECONDS)
-        self.stdout.write(self.style.SUCCESS(f"Watching the mailbox ({settings.MAIL_TRANSPORT}, every {poll}s). Ctrl+C to stop."))
+        where = _mailbox_label()
+        if options["once"]:
+            self.stdout.write(f"Checking the mailbox once ({where})...")
+        else:
+            self.stdout.write(self.style.SUCCESS(f"Watching the mailbox ({where}, every {poll}s). Ctrl+C to stop."))
 
         failures = 0
         while True:
@@ -68,5 +72,18 @@ class Command(BaseCommand):
                 connections.close_all()  # long-lived process: give the DB connection back
 
             if options["once"]:
+                # Say it even when there was nothing: a silent command looks like a broken one.
+                if not seen:
+                    self.stdout.write(
+                        "No new mail. (In Docker the mail-watcher service polls every few seconds: "
+                        "it has probably answered already. Results: Django admin > Processed mails; replies: Mailpit.)"
+                    )
                 return
             time.sleep(poll)
+
+
+def _mailbox_label() -> str:
+    """`imap assistant@example.com on greenmail:3143`: tells at once WHICH mailbox is polled."""
+    if settings.MAIL_TRANSPORT == "imap":
+        return f"imap {settings.MAIL_IMAP_USER} on {settings.MAIL_IMAP_HOST}:{settings.MAIL_IMAP_PORT}"
+    return settings.MAIL_TRANSPORT

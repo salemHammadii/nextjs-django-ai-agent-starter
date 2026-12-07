@@ -1,6 +1,7 @@
 """IMAP transport (against a real socket), processing rules and the watch command."""
 from __future__ import annotations
 
+import io
 from types import SimpleNamespace
 
 import pytest
@@ -251,6 +252,14 @@ class TestWatchCommand:
         assert sent.to == ["admin@example.com"] and sent.subject == "Re: Hello agent"
         assert sent.extra_headers["Auto-Submitted"] == "auto-replied"  # no auto-responder loop
         assert sent.extra_headers["In-Reply-To"] == "<e2e@x>"
+
+    def test_once_says_which_mailbox_and_that_nothing_was_new(self, imap, settings):
+        out = io.StringIO()
+        call_command("watch_mailbox", "--once", stdout=out)
+        text = out.getvalue()
+        assert f"{settings.MAIL_IMAP_HOST}:{settings.MAIL_IMAP_PORT}" in text  # which mailbox
+        assert "No new mail" in text  # never silent
+        assert "Ctrl+C" not in text  # --once does not "watch"
 
     def test_check_succeeds_and_fails_clearly(self, imap, settings):
         call_command("watch_mailbox", "--check")

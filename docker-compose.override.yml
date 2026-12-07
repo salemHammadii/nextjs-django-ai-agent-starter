@@ -1,0 +1,44 @@
+# DEVELOPMENT overrides, loaded AUTOMATICALLY by `docker compose` (and therefore by `make`).
+#
+# Your code is MOUNTED into the containers instead of being copied into the image:
+#  - backend and agent-service reload by themselves when you save a .py file;
+#  - celery-worker and mail-watcher pick your change up on `docker compose restart <service>`;
+#  - a NEW dependency (uv.lock) is installed at the next start (`uv run` syncs it).
+# So `--build` is only needed when a Dockerfile changes.
+#
+# The frontend stays a production build (the type check runs at build time). For hot reload
+# on the frontend, run it natively: `docker compose stop frontend`, then `make dev-front`.
+#
+# Production-like run (code baked into the images, no reload), ignoring this file:
+#     docker compose -f docker-compose.yml up -d --build --wait
+
+x-backend-dev: &backend-dev
+  volumes:
+    - ./backend:/app
+    # The container keeps ITS OWN virtualenv: a venv cannot be shared with the host
+    # (its scripts hold absolute paths to the interpreter, and yours may be a Windows one).
+    - /app/.venv
+    - storage:/var/lib/starter-storage
+
+services:
+  backend:
+    <<: *backend-dev
+    environment:
+      # Read by uvicorn itself (UVICORN_* variables): reload on every saved .py file.
+      # The reloader polls the files, which works on Windows and macOS bind mounts too.
+      UVICORN_RELOAD: "true"
+
+  celery-worker:
+    <<: *backend-dev
+
+  mail-watcher:
+    <<: *backend-dev
+
+  agent-service:
+    volumes:
+      - ./microservices/agent-service:/app
+      - /app/.venv
+    environment:
+      UVICORN_RELOAD: "true"
+      # File events do not cross a Windows/macOS bind mount: poll instead.
+      WATCHFILES_FORCE_POLLING: "true"

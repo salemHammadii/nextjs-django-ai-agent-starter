@@ -93,12 +93,11 @@
 #
 # # --- Serving it (Step 4) -------------------------------------------------------------------
 # #
-# # `config/asgi.py` can mount the MCP app next to Django with Starlette:
+# # `config/asgi.py` already wraps Django in a Starlette app (it serves the static files).
+# # Add the MCP routes BEFORE Django's catch-all `Mount("/")`, and run the MCP lifespan:
 # #
-# #     from starlette.applications import Starlette
-# #     from starlette.routing import Mount
 # #     application = Starlette(
-# #         routes=[*mcp_application.router.routes, Mount("/", app=django_application)],
+# #         routes=[*mcp_application.router.routes, Mount(static_prefix, ...), Mount("/", app=django_application)],
 # #         lifespan=lambda _app: mcp_server.session_manager.run(),
 # #     )
 # #

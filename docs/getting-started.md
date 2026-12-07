@@ -169,6 +169,20 @@ docker compose down -v
 
 After any change to `.env`, run `docker compose up -d` to recreate the affected containers.
 
+**Changing the code: no rebuild needed.** `docker-compose.override.yml` (loaded automatically) mounts your code into
+the containers:
+
+| You changed | What to do |
+|---|---|
+| Python in `backend/` or `microservices/agent-service/` | Nothing: the backend and the agent **reload by themselves** when you save. |
+| Code used by the Celery worker or the mail watcher | `docker compose restart celery-worker mail-watcher` |
+| A dependency (`uv add ...`, so `uv.lock`) | `docker compose restart <service>`: `uv run` installs it at start. |
+| The frontend | It is a production build: `docker compose up -d --build frontend`. For hot reload, run it natively instead: `docker compose stop frontend`, then `make dev-front`. |
+| A `Dockerfile` | `docker compose up -d --build --wait` (or `make up`). |
+
+To run like production (code baked into the images, no reload), skip the override file:
+`docker compose -f docker-compose.yml up -d --build --wait` (or `make prod`).
+
 ## 8. Develop natively (optional)
 
 See the README, "Develop natively". In short: infrastructure stays in Docker
@@ -186,10 +200,62 @@ See the README, "Develop natively". In short: infrastructure stays in Docker
 | `port is already allocated` / `address already in use` | Another program uses the port. Set another one in `.env` (`FRONTEND_PORT`, `BACKEND_PORT`, `AGENT_PORT`, `POSTGRES_PORT`... see "Host ports" in `.env.example`), then `docker compose up -d`. |
 | The frontend image fails to build | That is the point of a production build: read the single error it prints (a missing import, a type error). Fix it and rebuild; `docker build --target check ./frontend` runs types, lint and tests alone. |
 | The build is slow and "transfers" gigabytes of context | A `.dockerignore` is missing or was deleted: `frontend/`, `backend/` and `microservices/agent-service/` each need theirs (they keep `node_modules`, `.venv`, `.next` out of the build). |
+| The Django admin has no style and its buttons do nothing | Its CSS/JS are not collected: uvicorn (ASGI) does not serve static files by itself. In Docker the backend runs `collectstatic` at start (`docker compose up -d --build`); natively run `uv run python manage.py collectstatic --noinput` (or `make dev-backend`). |
+| `watch_mailbox` fails with `getaddrinfo failed` (backend run natively) | `.env` has `MAIL_IMAP_HOST=greenmail`, a name that only exists inside Docker: comment the line (and `EMAIL_HOST=mailpit`). See "Mail" below. |
+| `watch_mailbox --once` says "No new mail" | In Docker the `mail-watcher` service polls every 10 s and has already answered: look in Mailpit, or `docker compose logs mail-watcher`. |
 | The mail watcher logs `LOGIN failed` | Local GreenMail uses the address as the password: keep `MAIL_IMAP_PASSWORD=assistant@example.com`. A real mailbox needs its real password. |
 | The mail watcher or the agent logs an LLM error | Normal until `LLM_MODEL` and `LLM_API_KEY` are set: the mail is recorded as `FAILED` in the admin (Processed mails) and not retried forever. |
 
 ---
+
+# Mail: Mailpit, GreenMail, or a real Gmail account
+
+The project sends and receives mail in two places, and Docker gives each one a **fake local server**, so that it works
+out of the box, offline, without anybody's password:
+
+| Need | Local server (default) | Why not a real account from the start |
+|---|---|---|
+| **Send** (OTP codes, the agent's answers) | **Mailpit**: an SMTP server that **keeps** every mail and sends nothing out. Read them on <http://localhost:8025>. | A class of students hammering real addresses with test mails gets an account blocked, and a real password would have to sit in every `.env`. With Mailpit, `admin@example.com` "receives" its code even though the address does not exist. |
+| **Receive** (the mailbox the agent watches) | **GreenMail**: an SMTP + IMAP server whose mailboxes are created on the fly (password = the address). | Same reasons, plus: the agent answers whoever writes to it. A public mailbox needs the protections of `apps/mailbox/security.py` set up properly first. |
+
+## Switch to a real Gmail account
+
+Use a **dedicated** account (not your personal one). Gmail requires an **app password**: turn on 2-Step Verification
+on the account, then create an app password (Google Account > Security). Your normal password will be refused.
+
+To **send** for real, in `.env`:
+
+```
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_HOST_USER=assistant.demo@gmail.com
+EMAIL_HOST_PASSWORD=<the app password>
+DEFAULT_FROM_EMAIL=assistant.demo@gmail.com
+```
+
+To let the agent **read** that mailbox (IMAP must be allowed in the Gmail settings):
+
+```
+MAIL_IMAP_HOST=imap.gmail.com
+MAIL_IMAP_PORT=993
+MAIL_IMAP_SSL=True
+MAIL_IMAP_USER=assistant.demo@gmail.com
+MAIL_IMAP_PASSWORD=<the app password>
+MAIL_REPLY_FROM=assistant.demo@gmail.com
+MAIL_ALLOWED_DOMAINS=gmail.com
+MAIL_REQUIRE_AUTH_RESULTS=True
+```
+
+Then `docker compose up -d`. Two rules still apply: the agent only answers a sender who has an **account in the app
+with that same e-mail address**, and only for the domains in `MAIL_ALLOWED_DOMAINS`. `MAIL_REQUIRE_AUTH_RESULTS=True`
+makes it check that Gmail authenticated the sender (a `From` header alone is easy to forge).
+
+## Running the backend natively
+
+Leave `EMAIL_HOST` and `MAIL_IMAP_HOST` **commented** in `.env`: Docker then uses `mailpit` / `greenmail`, and a
+backend run on your machine uses `localhost` (both servers publish their ports). If `.env` says
+`MAIL_IMAP_HOST=greenmail`, a native backend fails with `getaddrinfo failed`: that name only exists inside Docker.
 
 # What the keys and tokens are for
 
